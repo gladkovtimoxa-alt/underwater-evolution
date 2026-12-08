@@ -139,10 +139,19 @@ export function createApp(env = process.env) {
   // В test-режиме каталога нет — middleware пропускается.
   const staticDir = env.STATIC_DIR || DEFAULT_STATIC_DIR;
   if (fs.existsSync(path.join(staticDir, 'index.html'))) {
+    // index.html — всегда свежий (иначе браузер кэширует старый бандл и
+    // пользователь продолжает сломанный старый код); assets с хэшами — кэш год.
+    app.use((req, res, next) => {
+      if (req.path === '/' || req.path === '/index.html') {
+        res.setHeader('Cache-Control', 'no-store, must-revalidate');
+      }
+      next();
+    });
     app.use(express.static(staticDir, { maxAge: env.NODE_ENV === 'production' ? '1d' : 0 }));
     // SPA fallback: любой GET без API-префикса отдаёт index.html
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path === '/health' || req.path === '/ping') return next();
+      res.setHeader('Cache-Control', 'no-store, must-revalidate');
       res.sendFile(path.join(staticDir, 'index.html'));
     });
   }

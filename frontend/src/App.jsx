@@ -55,6 +55,7 @@ function App() {
   const [notice, setNotice] = useState(null) // текст всплывающего сообщения
   const [error, setError] = useState(null)
   const [publicUrl, setPublicUrl] = useState(null) // публичный адрес туннеля, если поднят
+  const [diag, setDiag] = useState('') // строка диагностики для панели
 
   const canvasRef = useRef(null)
   const { position: playerPosition, resetPosition } = useGameMovement({ x: CANVAS_W / 2, y: 50 })
@@ -90,19 +91,22 @@ function App() {
         // Когда страница на localhost — облачные кошельки не могут получить манифест
         // по локальному адресу. Подставляем абсолютный публичный URL туннеля,
         // если он поднят (иначе — относительный, как раньше).
-        let manifestUrl
         if (['localhost', '127.0.0.1'].includes(window.location.hostname)) {
           try {
             const r = await api.get('/api/public-url')
-            if (r?.url) manifestUrl = `${r.url}/tonconnect-manifest.json`
+            if (r?.url) {
+              tonConnectModule.setManifestUrlOverride(`${r.url}/tonconnect-manifest.json`)
+              setDiag(`манифест → ${r.url}`)
+            }
           } catch { /* туннель не поднят — используем относительный URL */ }
         }
-        const tonConnect = tonConnectModule.initTonConnect(manifestUrl)
+        const tonConnect = tonConnectModule.initTonConnect()
         if (!tonConnect || disposed) return
 
         const applyWallet = (wallet) => {
           if (disposed) return
           const address = wallet?.account?.address
+          setDiag((d) => `${d}\nstatus: ${address ? 'подключен ' + address.slice(0, 10) + '…' : 'null (отключен)'} @ ${new Date().toLocaleTimeString()}`)
           setUserAddress(address || null)
           if (address) setError(null)
         }
@@ -110,6 +114,7 @@ function App() {
         // errorsHandler: показываем реальные ошибки подключения вместо "тихого" закрытия окна
         tonConnect.onStatusChange(applyWallet, (err) => {
           console.error('TonConnect error:', err)
+          setDiag((d) => `${d}\nerror: ${err?.code ?? ''} ${err?.message ?? err}`)
           if (!disposed) setError(tonErrorMessage(err))
         })
 
@@ -478,6 +483,37 @@ function App() {
           <button onClick={() => setPage('inventory')} className={page === 'inventory' ? 'active' : ''}>🧬 Инвентарь</button>
         </footer>
       )}
+
+      {/* Панель диагностики подключения кошелька (всегда видна, компактна) */}
+      <div style={{
+        position: 'fixed', bottom: 8, right: 8, maxWidth: 340, maxHeight: 220, overflow: 'auto',
+        background: 'rgba(10,20,35,0.92)', color: '#9fd3c7', border: '1px solid #2a4a6a',
+        borderRadius: 8, padding: '6px 10px', fontSize: 11, fontFamily: 'monospace', zIndex: 9999,
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <b style={{ color: '#4ecca3' }}>🔧 диагностика</b>
+          <span>
+            <button
+              onClick={() => {
+                const text = [
+                  `origin: ${window.location.origin}`,
+                  `манифест: ${tonConnectModule.getManifestUrlInUse()}`,
+                  `публичный URL: ${publicUrl || 'нет'}`,
+                  `кошелёк: ${userAddress || 'нет'}`,
+                  diag || '(событий пока нет)',
+                ].join('\n')
+                navigator.clipboard?.writeText(text).catch(() => {})
+                setDiag((d) => `${d}\n[скопировано в буфер]`)
+              }}
+              style={{ background: '#1b3a5c', color: '#9fd3c7', border: 'none', borderRadius: 4, cursor: 'pointer', fontSize: 11 }}
+            >📋 копировать</button>
+          </span>
+        </div>
+        <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+          {`origin: ${window.location.origin}\nманифест: ${tonConnectModule.getManifestUrlInUse()}\nкошелёк: ${userAddress ? userAddress.slice(0, 12) + '…' : 'нет'}`}
+          {diag ? `\n${diag}` : ''}
+        </div>
+      </div>
     </div>
   )
 }
