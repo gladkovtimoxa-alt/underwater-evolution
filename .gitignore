@@ -31,3 +31,6 @@ Thumbs.db
 
 # Test coverage
 coverage/
+
+# Game save data (file driver)
+backend/data/

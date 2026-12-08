@@ -1,8 +1,10 @@
 import express from 'express';
-import cors from 'cors';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { ZodError } from 'zod';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { createStore } from './store/index.js';
 import { createEconomyService } from './services/economy.js';
@@ -12,6 +14,36 @@ import { createDnaRoutes } from './routes/dna.js';
 import { createQuestRoutes } from './routes/quests.js';
 import { createBattleRoutes } from './routes/battles.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// Собранный фронтенд (frontend/dist) раздаётся тем же процессом в production.
+const DEFAULT_STATIC_DIR = path.resolve(__dirname, '../../frontend/dist');
+
+/**
+ * CORS: разрешён own-origin сервера (same-origin production: браузер шлёт
+ * Origin даже на same-origin POST) + явный allowlist (dev-порты, telegram).
+ * Пакет cors не даёт доступа к req в callback — своё middleware точнее и без 500.
+ */
+function corsMiddleware(allowlist) {
+  return (req, res, next) => {
+    const origin = req.headers.origin;
+    if (!origin) return next(); // нет Origin — same-origin/curl/сервер-сервер
+    let originHost = null;
+    try { originHost = new URL(origin).host; } catch { /* кривой Origin */ }
+    const selfOrigin = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
+    const allowed = origin === selfOrigin || (originHost && allowlist.has(originHost));
+    if (!allowed) {
+      return res.status(403).json({ error: `CORS: origin ${origin} не разрешён` });
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    next();
+  };
+}
+
 const DEFAULT_DEV_ORIGINS = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
@@ -19,19 +51,19 @@ const DEFAULT_DEV_ORIGINS = [
   'https://web.telegram.org',
 ];
 
-function buildCorsOrigin(env) {
+function buildCorsAllowlist(env) {
   const fromEnv = (env.CORS_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const allowed = new Set([...DEFAULT_DEV_ORIGINS, ...fromEnv]);
-
-  return (origin, callback) => {
-    // Без заголовка Origin: curl / сервер-сервер / telegram-бот
-    if (!origin) return callback(null, true);
-    if (allowed.has(origin)) return callback(null, true);
-    callback(new Error(`CORS: origin ${origin} не разрешён`));
-  };
+  // Хранится только host:port — сравнение с Origin/Host надёжнее строк
+  const allowed = new Set(DEFAULT_DEV_ORIGINS.map((o) => {
+    try { return new URL(o).host; } catch { return null; }
+  }).filter(Boolean));
+  for (const o of fromEnv) {
+    try { allowed.add(new URL(o).host); } catch { allowed.add(o); }
+  }
+  return allowed;
 }
 
 /**
@@ -47,7 +79,7 @@ export function createApp(env = process.env) {
   app.set('trust proxy', 1);
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-  app.use(cors({ origin: buildCorsOrigin(env) }));
+  app.use(corsMiddleware(buildCorsAllowlist(env)));
   app.use(express.json({ limit: env.BODY_LIMIT || '100kb' }));
 
   // Rate limit: по умолчанию 120 запросов/минуту на IP для /api
@@ -68,12 +100,36 @@ export function createApp(env = process.env) {
     res.type('text/plain').send('pong');
   });
 
+  // TON-манифест: генерируется динамически, url всегда = фактический origin
+  // (работает и на localhost, и на боевом домене, без правки файла).
+  app.get('/tonconnect-manifest.json', (req, res) => {
+    const origin = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
+    res.type('application/json').json({
+      url: origin,
+      icon: `${origin}/favicon.svg`,
+      name: 'Underwater Evolution',
+      description: 'Подводный эволюционный лабиринт: развивай клетку, выполняй квесты, сражайся на PvP-арене.',
+    });
+  });
+
   // API
   app.use('/api/users', createUserRoutes({ store, economy }));
   app.use('/api/game', createGameRoutes({ economy }));
   app.use('/api/dna', createDnaRoutes({ economy }));
   app.use('/api/quests', createQuestRoutes({ store, economy }));
   app.use('/api/battles', createBattleRoutes({ store, economy }));
+
+  // Статика фронтенда (single-process production): frontend/dist.
+  // В test-режиме каталога нет — middleware пропускается.
+  const staticDir = env.STATIC_DIR || DEFAULT_STATIC_DIR;
+  if (fs.existsSync(path.join(staticDir, 'index.html'))) {
+    app.use(express.static(staticDir, { maxAge: env.NODE_ENV === 'production' ? '1d' : 0 }));
+    // SPA fallback: любой GET без API-префикса отдаёт index.html
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/') || req.path === '/health' || req.path === '/ping') return next();
+      res.sendFile(path.join(staticDir, 'index.html'));
+    });
+  }
 
   // 404
   app.use((req, res) => {

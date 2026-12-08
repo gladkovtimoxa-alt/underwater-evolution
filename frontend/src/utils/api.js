@@ -1,10 +1,14 @@
 /**
  * API-клиент фронтенда.
- * База URL берётся из VITE_API_BASE_URL (frontend/.env), по умолчанию localhost:8080.
- * Никаких захардкоженных http://localhost:8080 в компонентах — только через сюда.
+ * База URL берётся из VITE_API_BASE_URL (frontend/.env):
+ *  - "http://localhost:8080" — dev (vite :5173 → backend :8080)
+ *  - "" (пустая строка)      — same-origin (production: backend раздаёт и API, и фронт)
+ *  - переменная отсутствует   — fallback на localhost:8080
+ * Никаких захардкоженных адресов в компонентах — только через сюда.
  */
 
-const BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/+$/, '');
+const raw = import.meta.env.VITE_API_BASE_URL;
+const BASE = raw === undefined ? 'http://localhost:8080' : String(raw).replace(/\/+$/, '');
 
 export class ApiError extends Error {
   constructor(message, status, details) {

@@ -1,7 +1,11 @@
 /**
  * In-memory storage driver (dev/test).
- * Реализует тот же интерфейс, что supabase-store.js.
- * Данные живут в памяти процесса: сбрасываются при рестарте сервера.
+ * Реализует тот же интерфейс, что supabase-store.js и file-store.js.
+ *
+ * Поддерживает персистентность через опции:
+ *  - persist(snapshot)  — вызывается после каждой мутации
+ *  - loadSnapshot()     — состояние, применяемое при создании (hydratation)
+ * Так file-store переиспользует всю логику без дублирования.
  */
 
 function nowISO() {
@@ -12,7 +16,11 @@ function uid(prefix) {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
 }
 
-export function createMemoryStore() {
+const MAX_BATTLES = 1000;
+
+export function createMemoryStore(options = {}) {
+  const { persist = null, loadSnapshot = null } = options;
+
   /** @type {Map<string, object>} wallet_address -> user */
   const users = new Map();
   /** @type {Map<string, object>} wallet_address -> dna */
@@ -52,8 +60,55 @@ export function createMemoryStore() {
     }],
   ]);
 
+  // ---------- persistence hooks ----------
+
+  /** Полное сериализуемое состояние всех таблиц. */
+  function snapshot() {
+    return {
+      users: [...users.values()].map((r) => ({ ...r })),
+      player_dna: [...dna.values()].map((r) => ({ ...r })),
+      player_quests: [...playerQuests.values()].map((r) => ({ ...r })),
+      battle_queue: [...queue.values()].map((r) => ({ ...r })),
+      battles: battles.map((r) => ({ ...r })),
+      quests: [...quests.values()].map((r) => ({ ...r })),
+    };
+  }
+
+  /** Заменить состояние (используется при hydrate из файла/БД). */
+  function applySnapshot(state = {}) {
+    const rehydrate = (map, rows, key) => {
+      map.clear();
+      for (const row of rows ?? []) map.set(row[key], row);
+    };
+    rehydrate(users, state.users, 'wallet_address');
+    rehydrate(dna, state.player_dna, 'wallet_address');
+    // player_quests ключован составным ключом address:quest_id
+    playerQuests.clear();
+    for (const row of state.player_quests ?? []) {
+      playerQuests.set(`${row.wallet_address}:${row.quest_id}`, row);
+    }
+    rehydrate(queue, state.battle_queue, 'wallet_address');
+    battles.length = 0;
+    for (const row of state.battles ?? []) battles.push(row);
+    // Каталог квестов: заменяем только непустым снапшотом — иначе пустой
+    // файл при первом запуске затрёт seed-квесты.
+    if (state.quests?.length) {
+      quests.clear();
+      for (const row of state.quests) quests.set(row.id, row);
+    }
+  }
+
+  function save() {
+    if (persist) persist(snapshot());
+  }
+
+  if (loadSnapshot) applySnapshot(loadSnapshot());
+
   return {
     driver: 'memory',
+    snapshot,
+    applySnapshot,
+    save,
 
     // ---------- users ----------
     async ensureUser(address) {
@@ -68,6 +123,7 @@ export function createMemoryStore() {
           updated_at: nowISO(),
         };
         users.set(address, user);
+        save();
       }
       return { ...user };
     },
@@ -79,6 +135,7 @@ export function createMemoryStore() {
       if (total_score !== undefined) user.total_score = total_score;
       if (level !== undefined) user.level = level;
       user.updated_at = nowISO();
+      save();
       return { ...user };
     },
 
@@ -99,6 +156,7 @@ export function createMemoryStore() {
         updated_at: nowISO(),
       };
       dna.set(address, row);
+      save();
       return { ...row };
     },
 
@@ -123,6 +181,7 @@ export function createMemoryStore() {
       const prev = playerQuests.get(key);
       const row = { ...(prev ?? {}), ...patch, wallet_address: address, quest_id: questId };
       playerQuests.set(key, row);
+      save();
       return { ...row };
     },
 
@@ -136,11 +195,12 @@ export function createMemoryStore() {
         created_at: nowISO(),
       };
       queue.set(address, entry);
+      save();
       return { ...entry };
     },
 
     async dequeue(address) {
-      queue.delete(address);
+      if (queue.delete(address)) save();
     },
 
     async listWaitingQueue() {
@@ -154,6 +214,8 @@ export function createMemoryStore() {
     async createBattle(record) {
       const row = { id: uid('battle'), ...record, created_at: nowISO() };
       battles.push(row);
+      if (battles.length > MAX_BATTLES) battles.splice(0, battles.length - MAX_BATTLES);
+      save();
       return { ...row };
     },
 

@@ -1,5 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
 import { createApp } from '../src/app.js';
 
 const ADDR_A = '0:' + 'a'.repeat(64);
@@ -8,7 +10,13 @@ const ADDR_B = '0:' + 'b'.repeat(64);
 let server, base;
 
 before(async () => {
-  const { app } = createApp({ NODE_ENV: 'test', STORAGE_DRIVER: 'memory', RATE_LIMIT_PER_MIN: '100000' });
+  const { app } = createApp({
+    NODE_ENV: 'test',
+    STORAGE_DRIVER: 'memory',
+    RATE_LIMIT_PER_MIN: '100000',
+    // Изоляция от frontend/dist (тесты не должны зависеть от собранного фронта)
+    STATIC_DIR: path.join(os.tmpdir(), 'ue-no-static-' + process.pid),
+  });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;

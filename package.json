@@ -1,0 +1,16 @@
+{
+  "name": "underwater-evolution",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Underwater Evolution — TON-игра: эволюция клетки, квесты, PvP-арена",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "setup": "npm --prefix backend install && npm --prefix frontend install",
+    "dev": "node scripts/dev.js",
+    "build": "npm --prefix frontend run build",
+    "start": "node scripts/start.js",
+    "test": "npm --prefix backend test",
+    "lint": "npm --prefix frontend run lint"
+  }
+}
