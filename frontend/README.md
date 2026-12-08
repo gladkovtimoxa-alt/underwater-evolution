@@ -1,16 +1,37 @@
-# React + Vite
+# Underwater Evolution — Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + Vite. Тонкий клиент: всё игровое состояние (очки, уровень,
+квесты, битвы) приходит с бэкенда; фронтенд только отправляет события
+и отображает ответы сервера.
 
-Currently, two official plugins are available:
+## Запуск
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```bash
+npm install
+cp .env.example .env    # VITE_API_BASE_URL
+npm run dev              # Vite на :5173
+npm run build            # production-сборка в dist/
+npm run lint             # oxlint
+npm run typecheck        # tsc --noEmit
+```
 
-## React Compiler
+## Архитектура
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- `src/utils/api.js` — единственный API-клиент; база URL из
+  `VITE_API_BASE_URL`. Никаких захардкоженных адресов в компонентах.
+- `src/modules/tonConnect.js` — TonConnect UI v3 из npm-пакета
+  (версия закреплена в package.json; CDN-загрузка @latest удалена).
+  Манифест: `public/tonconnect-manifest.json` — перед деплоем укажите
+  реальные `url`/`icon`.
+- `src/App.jsx` — экраны + игровой цикл canvas (еда/хищники/жизни).
+  События батчатся и отправляются на `/api/game/event` раз в 1.5s.
+- `src/pages/` — QuestsPage, ArenaPage, InventoryPage (только отображение
+  серверного состояния + действия через api.js).
+- `src/utils/gameMovement.js` — движение стрелками; position — стабильный
+  мутабельный объект (иначе canvas-effect перезапускался бы на каждый рендер).
 
-## Expanding the Oxlint configuration
+## Production
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+1. `VITE_API_BASE_URL` — публичный HTTPS-адрес бэкенда.
+2. `npm run build`, деплой `dist/` (Vercel/Netlify/Cloudflare Pages).
+3. Обновить `public/tonconnect-manifest.json` (url/icon на реальный домен).

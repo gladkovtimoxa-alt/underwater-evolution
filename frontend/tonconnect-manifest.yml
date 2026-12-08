@@ -1,7 +1,0 @@
-url: https://underwater-evolution-ton.vercel.app
-icon: https://underwater-evolution-ton.vercel.app/hero.png
-name: Underwater Evolution TON
-description: Подводный эволюционный лабиринт на блокчейне TON
-redirect:
-  web: https://underwater-evolution-ton.vercel.app/connected
-  native: tonconnect://connected

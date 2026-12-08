@@ -1,390 +1,379 @@
-import { useState, useEffect, useRef } from 'react'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import heroImg from './assets/hero.png'
-import CellKit from './components/CellKit'
-import dna from './utils/dna'
+import { useState, useEffect, useRef, useCallback } from 'react'
+import api, { ApiError } from './utils/api'
+import { useGameMovement } from './utils/gameMovement'
+import tonConnectModule from './modules/tonConnect'
 import QuestsPage from './pages/QuestsPage'
 import ArenaPage from './pages/ArenaPage'
 import InventoryPage from './pages/InventoryPage'
-import { useGameMovement } from './utils/gameMovement'
-import tonConnectModule from './modules/tonConnect'
 import './index.css'
 
+// Зеркалирует backend/src/game/scoring.js — только для оптимистичного UI.
+// Источник истины по очкам — сервер (ответы на события).
+const FOOD_POINTS = 10
+
+const CANVAS_W = 600
+const CANVAS_H = 580
+const PLAYER_R = 15
+const FOOD_COUNT = 6
+const PREDATOR_COUNT = 3
+const PREDATOR_SPEED = 1.6
+const MAX_LIVES = 3
+const EVENT_FLUSH_MS = 1500
+
+function rand(min, max) {
+  return min + Math.random() * (max - min)
+}
+
+function dist2(ax, ay, bx, by) {
+  const dx = ax - bx
+  const dy = ay - by
+  return dx * dx + dy * dy
+}
+
 function App() {
-  const [count, setCount] = useState(0)
-  const [score, setScore] = useState(0)
-  const [level, setLevel] = useState(1)
-  const [coins, setCoins] = useState(0)
-  const [isConnected, setIsConnected] = useState(false)
   const [userAddress, setUserAddress] = useState(null)
-  const [cellData, setCellData] = useState(null)
+  const [profile, setProfile] = useState(null) // { balance, level, total_score }
+  const [cellData, setCellData] = useState(null) // { genes, power, stats, mutation_count }
   const [page, setPage] = useState('home')
   const [gameStarted, setGameStarted] = useState(false)
+  const [lives, setLives] = useState(MAX_LIVES)
+  const [gameOver, setGameOver] = useState(false)
+  const [notice, setNotice] = useState(null) // текст всплывающего сообщения
+  const [error, setError] = useState(null)
 
-  // Canvas ref для отрисовки игры
   const canvasRef = useRef(null)
+  const { position: playerPosition, resetPosition } = useGameMovement({ x: CANVAS_W / 2, y: 50 })
 
-  // Хук управления клавиатурой
-  const { position: playerPosition } = useGameMovement({ x: 300, y: 50 })
+  // Батчер игровых событий: накапливаем счётчики, сбрасываем раз в EVENT_FLUSH_MS
+  const eventBuffer = useRef({ food: 0, predator_hit: 0 })
+  const flushTimer = useRef(null)
+  const aliveRef = useRef(true)
 
-  // Инициализация TonConnect при монтировании компонента
+  const showNotice = useCallback((text) => {
+    setNotice(text)
+    setTimeout(() => setNotice((cur) => (cur === text ? null : cur)), 4000)
+  }, [])
+
+  // ---------- TonConnect ----------
   useEffect(() => {
-    let tonConnectInstance
-
-    const initTonConnect = async () => {
+    let disposed = false
+    const init = async () => {
       try {
-        tonConnectInstance = tonConnectModule.initTonConnect()
-        console.log('🔧 TonConnect initialized')
+        const tonConnect = tonConnectModule.initTonConnect()
+        if (!tonConnect || disposed) return
 
-        if (tonConnectInstance) {
-          // Проверяем, подключен ли уже кошелек
-          const wallet = await tonConnectInstance.getWallet()
-          if (wallet) {
-            setIsConnected(true)
-            const address = await tonConnectInstance.getAddress()
-            setUserAddress(address)
-            console.log('👤 Кошелек уже подключен:', address)
-
-            // Загружаем данные пользователя из API
-            try {
-              const response = await fetch(`http://localhost:8080/api/users/${address}`)
-              if (response.ok) {
-                const userData = await response.json()
-                setScore(userData.total_score || 0)
-                setLevel(userData.level || 1)
-              }
-            } catch (apiError) {
-              console.error('Ошибка загрузки данных пользователя:', apiError)
-            }
-          }
-
-          // Слушаем изменения статуса подключения
-          tonConnectInstance.onStatusChange((wallet) => {
-            if (wallet) {
-              setIsConnected(true)
-              setUserAddress(wallet.account.address)
-
-              fetch(`http://localhost:8080/api/users/${wallet.account.address}`)
-                .then(res => res.json())
-                .then(data => {
-                  setScore(data.total_score || 0)
-                  setLevel(data.level || 1)
-                })
-                .catch(err => console.error('Ошибка загрузки данных:', err))
-            } else {
-              setIsConnected(false)
-              setUserAddress(null)
-            }
-          })
+        const applyWallet = (wallet) => {
+          if (disposed) return
+          const address = wallet?.account?.address
+          setUserAddress(address || null)
         }
-      } catch (error) {
-        console.error('TonConnect init error:', error)
+
+        tonConnect.onStatusChange(applyWallet)
+
+        // Восстановление предыдущей сессии
+        try {
+          const restored = await tonConnect.connectionRestored
+          if (restored && !disposed) applyWallet(tonConnect.wallet)
+        } catch { /* кошелёк не подключён */ }
+      } catch (err) {
+        console.error('TonConnect init error:', err)
+        setError('Не удалось инициализировать TON Connect')
       }
     }
+    init()
+    return () => { disposed = true }
+  }, [])
 
-    initTonConnect()
-
-    // Generate initial DNA
-    const initialDna = dna.generateDna()
-    const validation = dna.validateDna(initialDna)
-    console.log('🧬 Сгенерирована ДНК:', validation.valid ? 'успешно' : 'ошибка', '- гены:', initialDna.length)
-
-    if (validation.valid) {
-      setCellData({
-        genes: initialDna,
-        power: dna.calculateCellPower(initialDna),
-        stats: dna.getGeneStats(initialDna)
-      })
-    }
-
-    return () => {
-      // Cleanup
+  // ---------- Загрузка профиля и ДНК при подключении кошелька ----------
+  const loadPlayerData = useCallback(async (address) => {
+    setError(null)
+    try {
+      const [user, dna] = await Promise.all([
+        api.get(`/api/users/${address}`),
+        api.get(`/api/dna/${address}`),
+      ])
+      setProfile(user)
+      setCellData(dna)
+    } catch (err) {
+      console.error('Ошибка загрузки данных игрока:', err)
+      setError(err instanceof ApiError ? err.message : 'Бэкенд недоступен')
     }
   }, [])
 
+  useEffect(() => {
+    if (userAddress) loadPlayerData(userAddress)
+    else {
+      setProfile(null)
+      setCellData(null)
+    }
+  }, [userAddress, loadPlayerData])
+
+  // ---------- Отправка игровых событий (батчинг) ----------
+  const flushEvents = useCallback(async () => {
+    const buf = eventBuffer.current
+    const pending = { ...buf }
+    eventBuffer.current = { food: 0, predator_hit: 0 }
+    if (!userAddress || (!pending.food && !pending.predator_hit)) return
+
+    try {
+      if (pending.food) {
+        const res = await api.post('/api/game/event', {
+          address: userAddress, event: 'food', count: pending.food,
+        })
+        setProfile(res.user)
+        if (res.completedQuests?.length) {
+          showNotice(`🎉 Квест выполнен: ${res.completedQuests.map((q) => q.quest_id).join(', ')}`)
+        }
+      }
+      if (pending.predator_hit) {
+        const res = await api.post('/api/game/event', {
+          address: userAddress, event: 'predator_hit', count: pending.predator_hit,
+        })
+        setProfile(res.user)
+      }
+    } catch (err) {
+      console.error('Не удалось отправить события:', err)
+      // Возвращаем в буфер, чтобы не потерять очки
+      eventBuffer.current.food += pending.food
+      eventBuffer.current.predator_hit += pending.predator_hit
+    }
+  }, [userAddress, showNotice])
+
+  useEffect(() => {
+    if (!userAddress) return undefined
+    flushTimer.current = setInterval(flushEvents, EVENT_FLUSH_MS)
+    return () => clearInterval(flushTimer.current)
+  }, [userAddress, flushEvents])
+
+  // ---------- Управление кошельком ----------
   const handleConnectWallet = async () => {
     try {
-      tonConnectModule.initTonConnect()
-      await tonConnectModule.getTonConnect()?.openModal()
-      console.log('🔌 Открыто модальное окно подключения')
-    } catch (error) {
-      console.error('Ошибка открытия модального окна:', error)
+      const tonConnect = tonConnectModule.initTonConnect()
+      await tonConnect.openModal()
+    } catch (err) {
+      console.error('Ошибка подключения кошелька:', err)
+      setError('Не удалось открыть кошелёк')
     }
   }
 
   const handleDisconnectWallet = async () => {
     try {
-      await tonConnectModule.getTonConnect()?.logout()
-      setIsConnected(false)
+      await tonConnectModule.getTonConnect()?.disconnect()
       setUserAddress(null)
-      console.log('👋 Кошелек отключен')
-    } catch (error) {
-      console.error('Ошибка отключения:', error)
+      setGameStarted(false)
+    } catch (err) {
+      console.error('Ошибка отключения:', err)
     }
   }
 
-  const handleLevelUp = () => {
-    setCount(prev => prev + 1)
-    setScore(prev => prev + 100)
-
-    if (score >= level * 500) {
-      setLevel(prev => prev + 1)
-    }
-  }
-
+  // ---------- Мутация ДНК (серверная) ----------
   const handleMutateDNA = async () => {
-    if (!cellData || !userAddress) return
-
-    const mutatedGenes = cellData.genes.map(gene => dna.mutateGene(gene))
-    const validation = dna.validateDna(mutatedGenes)
-
-    if (validation.valid) {
-      setCellData({
-        genes: mutatedGenes,
-        power: dna.calculateCellPower(mutatedGenes),
-        stats: dna.getGeneStats(mutatedGenes)
-      })
-
-      try {
-        await fetch('http://localhost:8080/api/dna/mutate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ walletAddress: userAddress })
-        })
-        console.log('🧬 ДНК мутировала и сохранена')
-      } catch (error) {
-        console.error('Ошибка сохранения мутации:', error)
-      }
-    } else {
-      console.error('Ошибка валидации после мутации:', validation.errors)
-    }
-  }
-
-  const handleSaveStats = async () => {
     if (!userAddress) return
-
     try {
-      const response = await fetch(`http://localhost:8080/api/users/${userAddress}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          balance: coins,
-          level,
-          totalScore: score
-        })
-      })
-
-      if (response.ok) {
-        console.log('Stats saved successfully')
+      const res = await api.post('/api/dna/mutate', { address: userAddress })
+      setCellData(res.dna)
+      setProfile(res.user)
+      showNotice('🧬 ДНК мутировала (+25 очков)')
+      if (res.completedQuests?.length) {
+        showNotice(`🎉 Квест выполнен: ${res.completedQuests.map((q) => q.quest_id).join(', ')}`)
       }
-    } catch (error) {
-      console.error('Error saving stats:', error)
+    } catch (err) {
+      console.error('Ошибка мутации:', err)
+      setError(err instanceof ApiError ? err.message : 'Мутация не удалась')
     }
   }
 
-  const handleStartGame = () => {
+  // ---------- Игровой цикл ----------
+  const startGame = () => {
+    setLives(MAX_LIVES)
+    setGameOver(false)
     setGameStarted(true)
-    setPage('home')
+    resetPosition({ x: CANVAS_W / 2, y: 50 })
   }
 
-  // Отрисовка игры на canvas
   useEffect(() => {
     if (!gameStarted || !canvasRef.current) return
 
     const canvas = canvasRef.current
     const ctx = canvas.getContext('2d')
+    aliveRef.current = true
 
-    const draw = () => {
-      // Очистка
+    // Стены генерируются один раз на сессию (ранее — случайные каждый кадр, мерцали)
+    const walls = Array.from({ length: 5 }, (_, i) => ({
+      x: 60 + i * 100,
+      y: rand(80, CANVAS_H - 180),
+      w: 20,
+      h: 100,
+    }))
+
+    const foods = Array.from({ length: FOOD_COUNT }, () => ({
+      x: rand(30, CANVAS_W - 30),
+      y: rand(30, CANVAS_H - 30),
+      r: 6,
+    }))
+
+    const predators = Array.from({ length: PREDATOR_COUNT }, () => ({
+      x: rand(0, CANVAS_W),
+      y: rand(0, CANVAS_H),
+      r: 12,
+      vx: rand(-PREDATOR_SPEED, PREDATOR_SPEED) || PREDATOR_SPEED,
+      vy: rand(-PREDATOR_SPEED, PREDATOR_SPEED) || PREDATOR_SPEED,
+    }))
+
+    let invincibleUntil = 0
+    let rafId
+
+    const tick = (now) => {
+      if (!aliveRef.current) return
+      const px = playerPosition.x
+      const py = playerPosition.y
+
+      // === Логика ===
+      // Еда: столкновение -> +событие, респавн
+      for (const f of foods) {
+        if (dist2(px, py, f.x, f.y) < (PLAYER_R + f.r) ** 2) {
+          eventBuffer.current.food += 1
+          f.x = rand(30, CANVAS_W - 30)
+          f.y = rand(30, CANVAS_H - 30)
+        }
+      }
+
+      // Хищники: движение + столкновение -> -жизнь, откат игрока
+      for (const p of predators) {
+        p.x += p.vx
+        p.y += p.vy
+        if (p.x < p.r || p.x > CANVAS_W - p.r) p.vx *= -1
+        if (p.y < p.r || p.y > CANVAS_H - p.r) p.vy *= -1
+
+        if (now > invincibleUntil && dist2(px, py, p.x, p.y) < (PLAYER_R + p.r) ** 2) {
+          eventBuffer.current.predator_hit += 1
+          invincibleUntil = now + 1500
+          resetPosition({ x: CANVAS_W / 2, y: 50 })
+          setLives((prev) => {
+            const next = prev - 1
+            if (next <= 0) {
+              aliveRef.current = false
+              setGameOver(true)
+              setGameStarted(false)
+            }
+            return Math.max(0, next)
+          })
+        }
+      }
+
+      // === Отрисовка ===
       ctx.fillStyle = '#16213e'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H)
 
-      // Рисуем игрока (круг)
+      // Стены (статичные)
+      ctx.fillStyle = '#0f3460'
+      for (const w of walls) ctx.fillRect(w.x, w.y, w.w, w.h)
+
+      // Еда
       ctx.fillStyle = '#4ecca3'
+      for (const f of foods) {
+        ctx.beginPath()
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2)
+        ctx.fill()
+      }
+
+      // Хищники (мигают при неуязвимости игрока)
+      const vulnerable = now > invincibleUntil
+      ctx.fillStyle = vulnerable ? '#e94560' : '#7a1f2b'
+      for (const p of predators) {
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2)
+        ctx.fill()
+      }
+
+      // Игрок
+      ctx.fillStyle = '#4ecca3'
+      ctx.strokeStyle = '#ffffff'
+      ctx.lineWidth = 2
       ctx.beginPath()
-      ctx.arc(playerPosition.x, playerPosition.y, 15, 0, Math.PI * 2)
+      ctx.arc(px, py, PLAYER_R, 0, Math.PI * 2)
       ctx.fill()
+      ctx.stroke()
 
-      // Стены лабиринта
-      for (let i = 0; i < 5; i++) {
-        ctx.fillStyle = '#0f3460'
-        ctx.fillRect(50 + i * 100, 100 + Math.random() * 200, 20, 100)
-      }
-
-      // Отображение адреса кошелька
+      // HUD
+      ctx.fillStyle = '#ffffff'
+      ctx.font = '14px Arial'
       if (userAddress) {
-        ctx.fillStyle = '#ffffff'
-        ctx.font = '14px Arial'
-        ctx.fillText(`Кошелек: ${userAddress.slice(0, 8)}...`, 10, canvas.height - 20)
+        ctx.fillText(`Кошелёк: ${userAddress.slice(0, 8)}...`, 10, CANVAS_H - 12)
       }
 
-      requestAnimationFrame(draw)
+      if (aliveRef.current) rafId = requestAnimationFrame(tick)
     }
 
-    draw()
-  }, [gameStarted, playerPosition.x, playerPosition.y, userAddress])
+    rafId = requestAnimationFrame(tick)
+    return () => {
+      aliveRef.current = false
+      cancelAnimationFrame(rafId)
+    }
+  }, [gameStarted, playerPosition, userAddress, resetPosition])
 
-  // Контент в зависимости от текущей страницы
+  // ---------- Экраны ----------
   const renderContent = () => {
     switch (page) {
       case 'home':
         return (
           <>
-            {/* Game Stats */}
             <section className="stats">
-              <div className="stat-item">
-                <span>Счёт: {score}</span>
-              </div>
-              <div className="stat-item">
-                <span>Уровень: {level}</span>
-              </div>
-              <div className="stat-item">
-                <span>Жизни: {count}</span>
-              </div>
-              <div className="stat-item">
-                <span>Кошелёк: {userAddress ? '✓' : '✗'}</span>
-              </div>
+              <div className="stat-item"><span>Счёт: {profile?.total_score ?? 0}</span></div>
+              <div className="stat-item"><span>Уровень: {profile?.level ?? 1}</span></div>
+              <div className="stat-item"><span>Баланс: {profile?.balance ?? 0}</span></div>
+              <div className="stat-item"><span>Жизни: {lives}</span></div>
+              <div className="stat-item"><span>Сила ДНК: {cellData?.power ?? 0}</span></div>
             </section>
 
-            {/* Game Canvas */}
             {gameStarted && (
               <canvas
                 id="game-canvas"
                 ref={canvasRef}
-                width={600}
-                height={580}
-                style={{
-                  display: 'block',
-                  margin: '20px auto',
-                  border: '2px solid #4ecca3',
-                  borderRadius: '8px'
-                }}
+                width={CANVAS_W}
+                height={CANVAS_H}
+                style={{ display: 'block', margin: '20px auto', border: '2px solid #4ecca3', borderRadius: '8px' }}
               />
+            )}
+
+            {gameOver && (
+              <div style={{ textAlign: 'center', margin: '10px 0', color: '#e94560', fontWeight: 'bold' }}>
+                Игра окончена! Итоговый счёт: {profile?.total_score ?? 0}
+              </div>
             )}
 
             {!gameStarted && (
               <div style={{ textAlign: 'center', marginTop: '20px' }}>
-                <button
-                  onClick={handleStartGame}
-                  style={{
-                    padding: '15px 30px',
-                    backgroundColor: '#4ecca3',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '8px',
-                    cursor: 'pointer',
-                    fontSize: '18px'
-                  }}
-                >
-                  🎮 Начать игру
+                <button onClick={startGame} style={primaryButton('#4ecca3')}>
+                  🎮 {gameOver ? 'Играть снова' : 'Начать игру'}
                 </button>
               </div>
             )}
 
-            {/* Actions */}
             <section className="actions">
-              <button onClick={handleMutateDNA} style={{
-                padding: '10px 20px',
-                backgroundColor: '#FF9800',
-                color: 'white',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: 'pointer',
-                marginRight: '10px'
-              }}>
-                🧬 Мутация ДНК
-              </button>
-              <button onClick={handleSaveStats} style={{
-                padding: '10px 20px',
-                backgroundColor: '#4CAF50',
-                color: 'white',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: 'pointer'
-              }}>
-                💾 Сохранить
+              <button onClick={handleMutateDNA} disabled={!userAddress} style={primaryButton('#FF9800')}>
+                🧬 Мутация ДНК (+25)
               </button>
             </section>
 
-            {/* Navigation buttons */}
             <div className="page-nav mt-6 grid grid-cols-2 gap-4">
-              <button onClick={() => setPage('quests')} style={{
-                padding: '15px',
-                backgroundColor: '#9C27B0',
-                color: 'white',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: 'pointer'
-              }}>
-                🧬 Квесты
-              </button>
-              <button onClick={() => setPage('arena')} style={{
-                padding: '15px',
-                backgroundColor: '#F44336',
-                color: 'white',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: 'pointer'
-              }}>
-                ⚔️ Арена
-              </button>
-              <button onClick={() => setPage('inventory')} style={{
-                padding: '15px',
-                backgroundColor: '#673AB7',
-                color: 'white',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: 'pointer'
-              }}>
-                🧬 Инвентарь
-              </button>
+              <button onClick={() => setPage('quests')} style={primaryButton('#9C27B0')}>🧬 Квесты</button>
+              <button onClick={() => setPage('arena')} style={primaryButton('#F44336')}>⚔️ Арена</button>
+              <button onClick={() => setPage('inventory')} style={primaryButton('#673AB7')}>🧬 Инвентарь</button>
             </div>
 
-            {/* Game instructions */}
             <div style={{ textAlign: 'center', marginTop: '20px', color: '#aaa' }}>
               <p>Управление: стрелки клавиатуры</p>
-              <p>Цель: избегайте стен, наберите больше очков!</p>
+              <p>Ешьте планктон (+{FOOD_POINTS} очков), избегайте хищников (-25 и жизнь)</p>
             </div>
           </>
         )
       case 'quests':
-        return (
-          <QuestsPage
-            walletAddress={userAddress}
-            onAcceptQuest={async (questId) => {
-              if (!userAddress) return
-              try {
-                const response = await fetch('http://localhost:8080/api/quests/accept', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ walletAddress: userAddress, questId })
-                })
-                if (response.ok) {
-                  console.log('Квест принят')
-                }
-              } catch (error) {
-                console.error('Ошибка принятия квеста:', error)
-              }
-            }}
-          />
-        )
+        return <QuestsPage walletAddress={userAddress} onQuestCompleted={showNotice} />
       case 'arena':
-        return (
-          <ArenaPage
-            walletAddress={userAddress}
-            queue={[]}
-            onEnqueue={async () => {}}
-            onLeaveQueue={async () => {}}
-          />
-        )
+        return <ArenaPage walletAddress={userAddress} onProfileChange={setProfile} onNotice={showNotice} />
       case 'inventory':
-        return (
-          <InventoryPage
-            dna={cellData}
-            onMutate={handleMutateDNA}
-          />
-        )
+        return <InventoryPage dna={cellData} onMutate={handleMutateDNA} />
       default:
         return null
     }
@@ -392,30 +381,29 @@ function App() {
 
   return (
     <div className="app">
-      {/* Header */}
       <header className="header">
         <h1>Подводный эволюционный лабиринт</h1>
-        {userAddress && <p className="wallet-address">{userAddress.slice(0, 8)}...{userAddress.slice(-6)}</p>}
+        {userAddress && (
+          <p className="wallet-address">{userAddress.slice(0, 8)}...{userAddress.slice(-6)}</p>
+        )}
       </header>
 
-      {/* Main content */}
       <main className="content">
-        {!isConnected ? (
+        {error && (
+          <div style={{ textAlign: 'center', color: '#e94560', margin: '10px 0' }} role="alert">
+            ⚠️ {error}
+          </div>
+        )}
+        {notice && (
+          <div style={{ textAlign: 'center', color: '#4ecca3', margin: '10px 0', fontWeight: 'bold' }} role="status">
+            {notice}
+          </div>
+        )}
+
+        {!userAddress ? (
           <section className="wallet-section">
             <div className="wallet-connect">
-              <button
-                id="ton-connect-button"
-                onClick={handleConnectWallet}
-                style={{
-                  padding: '15px 30px',
-                  backgroundColor: '#0098EA',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '12px',
-                  cursor: 'pointer',
-                  fontSize: '18px'
-                }}
-              >
+              <button id="ton-connect-button" onClick={handleConnectWallet} style={primaryButton('#0098EA')}>
                 🔌 Подключить TON‑кошелёк
               </button>
             </div>
@@ -423,16 +411,8 @@ function App() {
         ) : (
           <div className="page-content">
             {renderContent()}
-            {/* Disconnect button */}
             <div style={{ textAlign: 'center', marginTop: '20px' }}>
-              <button onClick={handleDisconnectWallet} style={{
-                padding: '10px 20px',
-                backgroundColor: '#f44336',
-                color: 'white',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: 'pointer'
-              }}>
+              <button onClick={handleDisconnectWallet} style={primaryButton('#f44336')}>
                 🚪 Отключить кошелёк
               </button>
             </div>
@@ -440,25 +420,30 @@ function App() {
         )}
       </main>
 
-      {/* Footer with navigation - only show when connected and not on home page */}
-      {isConnected && gameStarted && (
+      {userAddress && gameStarted && (
         <footer className="bottom-nav">
-          <button onClick={() => setPage('home')} className={page === 'home' ? 'active' : ''}>
-            🏠 Главная
-          </button>
-          <button onClick={() => setPage('quests')} className={page === 'quests' ? 'active' : ''}>
-            🧬 Квесты
-          </button>
-          <button onClick={() => setPage('arena')} className={page === 'arena' ? 'active' : ''}>
-            ⚔️ Арена
-          </button>
-          <button onClick={() => setPage('inventory')} className={page === 'inventory' ? 'active' : ''}>
-            🧬 Инвентарь
-          </button>
+          <button onClick={() => setPage('home')} className={page === 'home' ? 'active' : ''}>🏠 Главная</button>
+          <button onClick={() => setPage('quests')} className={page === 'quests' ? 'active' : ''}>🧬 Квесты</button>
+          <button onClick={() => setPage('arena')} className={page === 'arena' ? 'active' : ''}>⚔️ Арена</button>
+          <button onClick={() => setPage('inventory')} className={page === 'inventory' ? 'active' : ''}>🧬 Инвентарь</button>
         </footer>
       )}
     </div>
   )
+}
+
+function primaryButton(color) {
+  return {
+    padding: '12px 24px',
+    backgroundColor: color,
+    color: 'white',
+    border: 'none',
+    borderRadius: '8px',
+    cursor: 'pointer',
+    fontSize: '16px',
+    marginRight: '10px',
+    marginTop: '10px',
+  }
 }
 
 export default App

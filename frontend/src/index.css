@@ -526,3 +526,214 @@ body {
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: 16px;
 }
+
+/* ============ Release styles (semantic classes used by pages) ============ */
+
+.page-title-cyan {
+  font-size: 1.875rem;
+  font-weight: 800;
+  text-align: center;
+  background: linear-gradient(90deg, #22d3ee, #3b82f6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  margin-bottom: 8px;
+}
+
+.page-title-red {
+  font-size: 1.875rem;
+  font-weight: 800;
+  text-align: center;
+  background: linear-gradient(90deg, #ef4444, #f97316);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  margin-bottom: 8px;
+}
+
+.section-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+.error-banner {
+  text-align: center;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+.info-banner {
+  text-align: center;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+/* Quest cards */
+.quest-card {
+  background: linear-gradient(135deg, rgba(30, 58, 138, 0.55), rgba(88, 28, 135, 0.4));
+  border: 1px solid rgba(34, 211, 238, 0.3);
+  border-radius: 14px;
+  padding: 20px;
+  backdrop-filter: blur(6px);
+}
+
+.quest-card:hover {
+  border-color: rgba(34, 211, 238, 0.6);
+}
+
+.difficulty-badge {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #0b1020;
+  white-space: nowrap;
+}
+
+.difficulty-1 { background: #22c55e; }
+.difficulty-2 { background: #10b981; }
+.difficulty-3 { background: #eab308; }
+.difficulty-4 { background: #f97316; }
+.difficulty-5 { background: #ef4444; color: #fff; }
+
+.quest-description {
+  color: rgba(207, 250, 254, 0.85);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.quest-accept-button {
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px 20px;
+  border: none;
+  border-radius: 10px;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+  background: linear-gradient(90deg, #06b6d4, #3b82f6);
+  transition: filter 0.2s ease;
+}
+
+.quest-accept-button:hover:not(:disabled) { filter: brightness(1.15); }
+.quest-accept-button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Arena */
+.queue-section,
+.battle-card {
+  background: linear-gradient(135deg, rgba(17, 24, 39, 0.8), rgba(0, 0, 0, 0.5));
+  border: 1px solid rgba(75, 85, 99, 0.6);
+  border-radius: 14px;
+  padding: 20px;
+}
+
+.battle-title {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: #fff;
+  margin-bottom: 12px;
+}
+
+.battle-players {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.battle-player {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 10px;
+  color: #e5e7eb;
+  font-size: 0.9rem;
+}
+
+.battle-player-1 { border-left: 4px solid #06b6d4; }
+.battle-player-2 { border-left: 4px solid #22c55e; }
+
+.battle-power { font-weight: 700; color: #a5f3fc; }
+
+.battle-vs {
+  text-align: center;
+  color: #ef4444;
+  font-weight: 900;
+  font-size: 1.75rem;
+  padding: 4px 0;
+}
+
+.battle-result {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 10px;
+  text-align: center;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.battle-win { color: #4ade80; }
+.battle-lose { color: #f87171; }
+
+.arena-join-button {
+  width: 100%;
+  padding: 16px 20px;
+  border: none;
+  border-radius: 10px;
+  font-weight: 800;
+  font-size: 1rem;
+  color: #fff;
+  cursor: pointer;
+  background: linear-gradient(90deg, #22c55e, #059669);
+  transition: filter 0.2s ease;
+}
+
+.arena-join-button:hover:not(:disabled) { filter: brightness(1.15); }
+.arena-join-button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.arena-leave-button {
+  padding: 10px 20px;
+  border: none;
+  border-radius: 10px;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+  background: rgba(239, 68, 68, 0.8);
+}
+
+.arena-leave-button:hover { background: #ef4444; }
+
+.queue-active {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+/* Inventory */
+.inventory-page .genes-grid {
+  margin-top: 8px;
+}
+
+.gene-card {
+  background: linear-gradient(135deg, rgba(88, 28, 135, 0.45), rgba(30, 58, 138, 0.35));
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.gene-card:hover { border-color: rgba(192, 132, 252, 0.6); }
+
+.gene-category h3 {
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+}

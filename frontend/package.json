@@ -8,10 +8,10 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "echo \"frontend: no unit tests yet (backend: cd ../backend && npm test)\" && exit 0"
   },
   "dependencies": {
-    "@tonconnect/sdk": "^4.0.0",
     "@tonconnect/ui": "^3.0.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7"

@@ -1,4 +1,5 @@
-// TonConnect UI integration module (JavaScript version for React)
+// TonConnect UI integration (npm-пакет @tonconnect/ui, версия закреплена в package.json).
+// Манифест — собственный, из public/tonconnect-manifest.json (раздаётся тем же доменом).
 import { TonConnectUI } from '@tonconnect/ui';
 
 let tonConnect = null;
@@ -6,8 +7,8 @@ let tonConnect = null;
 export const initTonConnect = () => {
   if (!tonConnect) {
     tonConnect = new TonConnectUI({
-      manifestUrl: 'https://ton-connect.github.io/demo-dapp-with-react-ui/tonconnect-manifest.json',
-      buttonRootId: 'ton-connect-button'
+      manifestUrl: import.meta.env.VITE_TONCONNECT_MANIFEST_URL || '/tonconnect-manifest.json',
+      buttonRootId: null, // своя кнопка в App.jsx, SDK-кнопку не рендерим
     });
   }
   return tonConnect;
@@ -20,13 +21,4 @@ export const getTonConnect = () => {
   return tonConnect;
 };
 
-// Export the TonConnectUI instance directly
-if (!tonConnect) {
-  try {
-    tonConnect = initTonConnect();
-  } catch (e) {
-    console.error('Failed to initialize TonConnect:', e);
-  }
-}
-
-export default tonConnect;
+export default { initTonConnect, getTonConnect };

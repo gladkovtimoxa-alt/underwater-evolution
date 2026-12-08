@@ -1,136 +1,137 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import api, { ApiError } from '../utils/api';
 
-const BattleCard = ({ battle }) => {
+/**
+ * ArenaPage — PvP-очередь и история битв.
+ * Победителя определяет сервер (сила ДНК). Матчинг FIFO:
+ * встал в очередь -> ждёшь; когда второй встаёт, пара разрешается сразу.
+ */
+const BattleCard = ({ battle, myAddress }) => {
+  const iWon = battle.winner === myAddress;
   return (
-    <div className="battle-card bg-gradient-to-br from-red-900/80 to-gray-900/60 rounded-xl p-6 backdrop-blur-md border border-red-500/30 shadow-lg">
-      <h3 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
-        ⚔️ Битва # {battle.battle_id}
-      </h3>
-
-      <div className="space-y-3">
-        {/* Игрок 1 */}
-        <div className="player-1 flex justify-between items-center p-3 bg-white/5 rounded-lg border-l-4 border-cyan-500">
-          <div className="flex items-center gap-3">
-            <span className="text-xl">Player 1</span>
-          </div>
-          <div className="text-right">
-            <span className="block text-xs text-gray-400">Сила:</span>
-            <span className="font-bold text-cyan-400">{battle.player1_power}</span>
-          </div>
+    <div className="battle-card">
+      <h3 className="battle-title">⚔️ Битва</h3>
+      <div className="battle-players">
+        <div className="battle-player battle-player-1">
+          <span>{battle.player1_address === myAddress ? 'Вы' : 'Противник'}</span>
+          <span className="battle-power">Сила: {battle.player1_power}</span>
         </div>
-
-        {/* VS */}
-        <div className="vs flex justify-center items-center py-2">
-          <span className="text-red-500 font-black text-3xl">VS</span>
-        </div>
-
-        {/* Игрок 2 */}
-        <div className="player-2 flex justify-between items-center p-3 bg-white/5 rounded-lg border-l-4 border-green-500">
-          <div className="flex items-center gap-3">
-            <span className="text-xl">Player 2</span>
-          </div>
-          <div className="text-right">
-            <span className="block text-xs text-gray-400">Сила:</span>
-            <span className="font-bold text-green-400">{battle.player2_power}</span>
-          </div>
+        <div className="battle-vs">VS</div>
+        <div className="battle-player battle-player-2">
+          <span>{battle.player2_address === myAddress ? 'Вы' : 'Противник'}</span>
+          <span className="battle-power">Сила: {battle.player2_power}</span>
         </div>
       </div>
-
-      {/* Статус */}
-      <div className="mt-4 p-3 bg-black/30 rounded-lg text-center">
-        {battle.status === 'waiting' && (
-          <span className="text-yellow-500 animate-pulse">⏳ Ожидание противника...</span>
-        )}
-        {battle.status === 'active' && (
-          <div>
-            <span className="text-red-500 font-bold animate-pulse">⚔️ Битва идёт!</span>
-            <div className="timer mt-2 text-3xl font-mono text-white">
-              00:30
-            </div>
-          </div>
-        )}
-        {battle.status === 'completed' && (
-          <div className="text-green-500">
-            <span className="font-bold">🏆 Победитель:</span> {battle.winner || battle.player1_address}
-          </div>
-        )}
+      <div className={`battle-result ${iWon ? 'battle-win' : 'battle-lose'}`}>
+        {iWon ? '🏆 Победа! +100 очков' : '💀 Поражение. Утешительные +25 очков'}
       </div>
     </div>
   );
 };
 
-const ArenaPage = ({ walletAddress, onEnqueue, onLeaveQueue, queue }) => {
-  const [isInQueue, setIsInQueue] = useState(false);
+const ArenaPage = ({ walletAddress, onProfileChange, onNotice }) => {
+  const [queue, setQueue] = useState([]);
+  const [inQueue, setInQueue] = useState(false);
+  const [battles, setBattles] = useState([]);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
 
-  useEffect(() => {
-    // Проверяем, есть ли игрок в очереди
-    if (walletAddress && queue) {
-      const inQueue = queue.some(q => q.wallet_address === walletAddress);
-      setIsInQueue(inQueue);
+  useEffect(() => () => { mounted.current = false; }, []);
+
+  const refresh = useCallback(async () => {
+    if (!walletAddress) return;
+    try {
+      const [q, hist] = await Promise.all([
+        api.get('/api/battles/queue'),
+        api.get(`/api/battles/history/${walletAddress}`),
+      ]);
+      if (!mounted.current) return;
+      setQueue(q.queue || []);
+      setBattles(hist || []);
+      setInQueue((q.queue || []).some((e) => e.wallet_address === walletAddress));
+      setError(null);
+    } catch (err) {
+      if (mounted.current) setError(err instanceof ApiError ? err.message : 'Арена недоступна');
     }
-  }, [queue, walletAddress]);
+  }, [walletAddress]);
+
+  // Периодический опрос очереди (матчинг серверный, push-канала нет)
+  useEffect(() => {
+    refresh();
+    if (!walletAddress) return undefined;
+    const id = setInterval(refresh, 4000);
+    return () => clearInterval(id);
+  }, [walletAddress, refresh]);
 
   const handleJoin = async () => {
-    if (!walletAddress) return;
-
+    if (!walletAddress || busy) return;
+    setBusy(true);
+    setError(null);
     try {
-      await onEnqueue(walletAddress);
-      setIsInQueue(true);
-    } catch (error) {
-      console.error('Ошибка добавления в очередь:', error);
+      const res = await api.post('/api/battles/enqueue', { address: walletAddress });
+      if (res.matched) {
+        onNotice?.(res.iAmWinner ? '🏆 Победа в битве! +100 очков' : '💀 Поражение. +25 очков');
+        const user = await api.get(`/api/users/${walletAddress}`);
+        onProfileChange?.(user);
+      } else {
+        onNotice?.(`⏳ В очереди, позиция: ${res.queuePosition}`);
+      }
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Не удалось встать в очередь');
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleLeave = async () => {
-    if (!walletAddress) return;
-
+    if (!walletAddress || busy) return;
+    setBusy(true);
     try {
-      await onLeaveQueue(walletAddress);
-      setIsInQueue(false);
-    } catch (error) {
-      console.error('Ошибка удаления из очереди:', error);
+      await api.post('/api/battles/leave', { address: walletAddress });
+      setInQueue(false);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Не удалось выйти из очереди');
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
     <div className="arena-page p-6 max-w-4xl mx-auto">
-      <h2 className="text-3xl font-bold text-center mb-8 bg-gradient-to-r from-red-500 to-orange-500 text-transparent bg-clip-text">
-        ⚔️ PvP Арена
-      </h2>
+      <h2 className="page-title-red">⚔️ PvP Арена</h2>
 
-      {/* Очередь */}
-      <div className="queue-section mb-8 p-6 bg-gradient-to-br from-gray-900/80 to-black/40 rounded-xl border border-gray-700">
-        <h3 className="text-xl font-bold text-white mb-4">👥 В очереди: {queue?.length || 0} игроков</h3>
+      {error && <div className="error-banner" role="alert">⚠️ {error}</div>}
+      {!walletAddress && (
+        <div className="info-banner">🔑 Подключите кошелёк, чтобы сражаться</div>
+      )}
 
-        {!isInQueue ? (
-          <button
-            onClick={handleJoin}
-            disabled={!walletAddress}
-            className="w-full py-4 px-6 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white font-bold rounded-lg transition-all duration-200 shadow-lg shadow-green-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {walletAddress ? '⚡ Встать в очередь' : '🔑 Подключите кошелек'}
+      <div className="queue-section">
+        <h3 className="section-title">👥 В очереди: {queue.length} игроков</h3>
+
+        {!inQueue ? (
+          <button onClick={handleJoin} disabled={!walletAddress || busy} className="arena-join-button">
+            {walletAddress ? (busy ? '⏳...' : '⚡ Встать в очередь') : '🔑 Подключите кошелёк'}
           </button>
         ) : (
-          <div className="queue-active flex flex-col items-center gap-4">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-4 border-green-500"></div>
+          <div className="queue-active">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-4 border-green-500" />
             <p className="text-green-400 font-bold animate-pulse">Вы в очереди! Ожидание противника...</p>
-            <button
-              onClick={handleLeave}
-              className="px-6 py-3 bg-red-500/80 hover:bg-red-500 text-white font-semibold rounded-lg transition-colors"
-            >
+            <button onClick={handleLeave} disabled={busy} className="arena-leave-button">
               Покинуть очередь
             </button>
           </div>
         )}
 
-        {/* Текущая очередь (для отладки) */}
-        {queue?.length > 0 && (
+        {queue.length > 0 && (
           <div className="mt-4">
-            <h4 className="text-sm text-gray-400 mb-2">Топ игроков в очереди:</h4>
+            <h4 className="text-sm text-gray-400 mb-2">Игроки в очереди:</h4>
             <ul className="space-y-1 max-h-32 overflow-y-auto">
               {queue.map((q, i) => (
                 <li key={i} className="flex justify-between text-xs text-gray-500">
-                  <span>{q.wallet_address.slice(0, 8)}...</span>
+                  <span>{q.wallet_address.slice(0, 8)}...{q.wallet_address === walletAddress ? ' (вы)' : ''}</span>
                   <span>Сила: {q.power}</span>
                 </li>
               ))}
@@ -139,9 +140,16 @@ const ArenaPage = ({ walletAddress, onEnqueue, onLeaveQueue, queue }) => {
         )}
       </div>
 
-      {/* История битв (заглушка) */}
-      <h3 className="text-xl font-bold text-white mb-4">📜 Последние битвы</h3>
-      <p className="text-gray-500 italic">Битва с вами ещё не происходила. Станьте первым!</p>
+      <h3 className="section-title mt-8">📜 Последние битвы</h3>
+      {battles.length === 0 ? (
+        <p className="text-gray-500 italic">Битвы ещё не происходили. Станьте первым!</p>
+      ) : (
+        <div className="grid gap-4">
+          {battles.map((b, i) => (
+            <BattleCard key={b.id ?? i} battle={b} myAddress={walletAddress} />
+          ))}
+        </div>
+      )}
     </div>
   );
 };
