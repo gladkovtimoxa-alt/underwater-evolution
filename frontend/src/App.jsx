@@ -11,6 +11,20 @@ import './index.css'
 // Источник истины по очкам — сервер (ответы на события).
 const FOOD_POINTS = 10
 
+function tonErrorMessage(err) {
+  // Достаём человекочитаемую причину из ошибок TON Connect
+  const code = err?.code ?? err?.data?.code
+  const msg = err?.message || String(err)
+  if (code === 'unknown-error' || /manifest/i.test(msg)) {
+    return 'Кошелёк не может достучаться до манифеста игры. Откройте игру по публичному HTTPS-адресу (не localhost) и повторите.'
+  }
+  if (/user-rejects|user rejects/i.test(msg)) return 'Вы отклонили подключение в кошельке.'
+  if (/wallet-not-connected|connection failed|timeout/i.test(msg)) {
+    return 'Не удалось соединиться с кошельком. Проверьте, что кошелёк открыт и разблокирован, и повторите.'
+  }
+  return msg
+}
+
 const CANVAS_W = 600
 const CANVAS_H = 580
 const PLAYER_R = 15
@@ -40,6 +54,7 @@ function App() {
   const [gameOver, setGameOver] = useState(false)
   const [notice, setNotice] = useState(null) // текст всплывающего сообщения
   const [error, setError] = useState(null)
+  const [publicUrl, setPublicUrl] = useState(null) // публичный адрес туннеля, если поднят
 
   const canvasRef = useRef(null)
   const { position: playerPosition, resetPosition } = useGameMovement({ x: CANVAS_W / 2, y: 50 })
@@ -54,21 +69,49 @@ function App() {
     setTimeout(() => setNotice((cur) => (cur === text ? null : cur)), 4000)
   }, [])
 
+  // ---------- Публичный адрес (туннель): подсказка, когда открыты на localhost ----------
+  // Облачные кошельки (Wallet в Telegram и т.п.) не могут достучаться до localhost,
+  // поэтому при открытии на локальном адресе показываем ссылку на публичный URL.
+  useEffect(() => {
+    const onLocalhost = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+    if (!onLocalhost) return
+    let cancelled = false
+    api.get('/api/public-url')
+      .then((r) => { if (!cancelled && r?.url) setPublicUrl(r.url) })
+      .catch(() => { /* туннель не поднят — баннер не нужен */ })
+    return () => { cancelled = true }
+  }, [])
+
   // ---------- TonConnect ----------
   useEffect(() => {
     let disposed = false
     const init = async () => {
       try {
-        const tonConnect = tonConnectModule.initTonConnect()
+        // Когда страница на localhost — облачные кошельки не могут получить манифест
+        // по локальному адресу. Подставляем абсолютный публичный URL туннеля,
+        // если он поднят (иначе — относительный, как раньше).
+        let manifestUrl
+        if (['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+          try {
+            const r = await api.get('/api/public-url')
+            if (r?.url) manifestUrl = `${r.url}/tonconnect-manifest.json`
+          } catch { /* туннель не поднят — используем относительный URL */ }
+        }
+        const tonConnect = tonConnectModule.initTonConnect(manifestUrl)
         if (!tonConnect || disposed) return
 
         const applyWallet = (wallet) => {
           if (disposed) return
           const address = wallet?.account?.address
           setUserAddress(address || null)
+          if (address) setError(null)
         }
 
-        tonConnect.onStatusChange(applyWallet)
+        // errorsHandler: показываем реальные ошибки подключения вместо "тихого" закрытия окна
+        tonConnect.onStatusChange(applyWallet, (err) => {
+          console.error('TonConnect error:', err)
+          if (!disposed) setError(tonErrorMessage(err))
+        })
 
         // Восстановление предыдущей сессии
         try {
@@ -152,7 +195,7 @@ function App() {
       await tonConnect.openModal()
     } catch (err) {
       console.error('Ошибка подключения кошелька:', err)
-      setError('Не удалось открыть кошелёк')
+      setError(tonErrorMessage(err))
     }
   }
 
@@ -389,6 +432,13 @@ function App() {
       </header>
 
       <main className="content">
+        {publicUrl && (
+          <div style={{ textAlign: 'center', margin: '10px 0', padding: '10px', background: '#1b3a5c', borderRadius: '8px', fontSize: '14px' }} role="note">
+            🌐 Облачные кошельки (Wallet в Telegram) не видят localhost.
+            {' '}Открывайте игру по публичному адресу:{' '}
+            <a href={publicUrl} style={{ color: '#4ecca3', fontWeight: 'bold' }}>{publicUrl}</a>
+          </div>
+        )}
         {error && (
           <div style={{ textAlign: 'center', color: '#e94560', margin: '10px 0' }} role="alert">
             ⚠️ {error}

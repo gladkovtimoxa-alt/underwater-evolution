@@ -43,13 +43,21 @@ function scan(chunk) {
   const m = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
   if (m && !printed) {
     printed = true;
+    const publicUrl = m[0];
     console.log('\n  ================================================');
     console.log('  ИГРА (локально):       http://localhost:8080');
-    console.log('  ПУБЛИЧНЫЙ АДРЕС:        ' + m[0]);
+    console.log('  ПУБЛИЧНЫЙ АДРЕС:        ' + publicUrl);
     console.log('  Откройте публичный адрес в браузере или Telegram —');
     console.log('  кошельки увидят манифест по этому адресу.');
     console.log('  (URL случайный, меняется при перезапуске)');
     console.log('  ================================================\n');
+    // Пишем публичный URL на диск — бэкенд отдаёт его игре через /api/public-url,
+    // чтобы игра сама подсказала пользователю правильный адрес (баннер на localhost).
+    try {
+      const dataDir = path.join(root, 'backend', 'data');
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(path.join(dataDir, 'public-url.txt'), publicUrl);
+    } catch { /* не критично */ }
   }
 }
 tunnel.stdout.on('data', scan);

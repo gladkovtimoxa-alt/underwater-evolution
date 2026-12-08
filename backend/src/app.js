@@ -100,6 +100,18 @@ export function createApp(env = process.env) {
     res.type('text/plain').send('pong');
   });
 
+  // Текущий публичный URL туннеля (если поднят) — игра показывает баннер-ссылку,
+  // когда открыта на localhost, чтобы кошельки могли достучаться до манифеста.
+  app.get('/api/public-url', (req, res) => {
+    try {
+      const file = path.resolve(__dirname, '../data/public-url.txt');
+      const url = fs.readFileSync(file, 'utf8').trim();
+      res.json({ url: url || null });
+    } catch {
+      res.json({ url: null });
+    }
+  });
+
   // TON-манифест: генерируется динамически, url всегда = фактический origin
   // (работает и на localhost, и на боевом домене, без правки файла).
   // Icon — PNG: кошельки (Telegram Wallet и др.) надёжнее принимают PNG, чем SVG.
