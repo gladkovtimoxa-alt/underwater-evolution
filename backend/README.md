@@ -1,153 +1,76 @@
-# Underwater Evolution - Backend API
+# Underwater Evolution — Backend API
 
-Backend сервер для игры «Подводный эволюционный лабиринт» на TON blockchain.
+Express 4 (ESM) сервер игры. Экономика server-authoritative: очки, уровни,
+прогресс квестов и победитель битвы вычисляются только на сервере.
 
-## 📦 Установка
+## Запуск
 
 ```bash
-cd backend
 npm install
+cp .env.example .env   # заполните (для dev можно оставить пустым -> memory-драйвер)
+npm run dev             # nodemon, порт 8080
+npm start               # production
+npm test                # node:test, 16 тестов
 ```
 
-## 🔧 Настройка
+## Драйверы хранилища
 
-Скопируйте `.env.example` в `.env` и заполните реальными данными Supabase:
+- `STORAGE_DRIVER=memory` — in-memory (dev/тесты), сброс при рестарте.
+- `STORAGE_DRIVER=supabase` — production. Примените `supabase/schema.sql`,
+  укажите `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`.
+- пусто — авто: supabase если настроен, иначе memory.
 
-```env
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_ANON_KEY=ваш-anon-key
-PORT=8080
-NODE_ENV=development
-```
+## API
 
-## 🚀 Запуск
+### Профиль
+- `GET /api/users/:address` — профиль (создаётся при первом обращении)
 
-### В режиме разработки:
-```bash
-npm run dev
-```
+### Игровые события (единственный путь начисления очков)
+- `POST /api/game/event` `{address, event, count?}`
+  - event: `food` (+10) | `predator_hit` (-25, не ниже 0) | `mutation` (+25) |
+    `battle_win` (+100) | `battle_loss` (+25)
+  - сервер пересчитывает total_score/balance/level и продвигает квесты
 
-### Для продакшена:
-```bash
-npm start
-```
-
-## 🌐 API Endpoints
-
-### DNA
-- `GET /api/dna/:address` — Получить ДНК игрока
-- `POST /api/dna/save` — Сохранить ДНК игрока
-- `POST /api/dna/mutate` — Мутация ДНК
+### ДНК
+- `GET /api/dna/:address` — ДНК игрока (генерируется при первом запросе)
+- `POST /api/dna/mutate` `{address}` — серверная мутация + событие `mutation`
 
 ### Квесты
-- `GET /api/quests` — Список всех квестов
-- `GET /api/quests/active/:address` — Активный квест игрока
-- `POST /api/quests/accept` — Принять квест
-- `POST /api/quests/progress` — Обновить прогресс квеста
-- `POST /api/quests/complete` — Завершить квест
+- `GET /api/quests` — каталог
+- `GET /api/quests/active/:address` — квесты игрока с прогрессом
+- `POST /api/quests/accept` `{address, questId}` — принять квест
 
-### PvP Битвы
-- `POST /api/battles/enqueue` — Встать в очередь на бой
-- `POST /api/battles/leave` — Покинуть очередь
-- `GET /api/battles/queue` — Текущая очередь
-- `POST /api/battles/start` — Начать битву между двумя игроками
-- `POST /api/battles/complete` — Завершить битву
+### Битвы (победитель серверный: сравнение силы ДНК)
+- `POST /api/battles/enqueue` `{address}` — встать в очередь; если есть
+  ожидающий оппонент, битва разрешается сразу (FIFO)
+- `POST /api/battles/leave` `{address}` — выйти из очереди
+- `GET /api/battles/queue` — текущая очередь
+- `GET /api/battles/history/:address` — история битв игрока
 
-### Пользователи
-- `GET /api/users/:address` — Получить данные пользователя
-- `PUT /api/users/:address` — Обновить данные пользователя
-- `POST /api/users/:address/points` — Начислить баллы
+### Служебные
+- `GET /health` — `{status, driver}`
+- `GET /ping` — ровно `pong` (требование Telegram WebApp)
 
-## 🗄️ База данных (Supabase)
+## Удалённые эндпоинты (чит-векторы, намеренно)
 
-### Таблицы:
+- `PUT /api/users/:address` — клиент выставлял себе balance/level/total_score
+- `POST /api/users/:address/points` — клиент начислял себе любые очки
+- `POST /api/battles/start|complete` — клиент выбирал победителя
+- `POST /api/quests/progress|complete` — клиент сам завершал квесты
 
-#### users
-| Поле | Тип | Описание |
-|------|-----|----------|
-| wallet_address | TEXT | Адрес кошелька TON |
-| balance | INTEGER | Виртуальный баланс |
-| level | INTEGER | Уровень игрока |
-| total_score | INTEGER | Общий счёт |
-| created_at | TIMESTAMPTZ | Дата создания |
+## Окружение (.env)
 
-#### player_dna
-| Поле | Тип | Описание |
-|------|-----|----------|
-| id | UUID | ID записи |
-| wallet_address | TEXT | Адрес кошелька |
-| genes | JSONB | Гены игрока |
-| power | INTEGER | Сила клетки |
-| stats | JSONB | Статистика генов |
-| mutation_count | INTEGER | Количество мутаций |
+| Переменная | Описание |
+|---|---|
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | production-хранилище |
+| `STORAGE_DRIVER` | `memory` / `supabase` / пусто (авто) |
+| `PORT` | по умолчанию 8080 |
+| `CORS_ORIGINS` | разрешённые Origin через запятую |
+| `RATE_LIMIT_PER_MIN` | запросов/минуту на IP для /api (по умолчанию 120) |
+| `BODY_LIMIT` | лимит тела запроса (по умолчанию 100kb) |
 
-#### quests
-| Поле | Тип | Описание |
-|------|-----|----------|
-| id | UUID | ID квеста |
-| title | TEXT | Название |
-| description | TEXT | Описание |
-| difficulty | INTEGER | Сложность (1-5) |
-| reward_amount | INTEGER | Награда |
-| reward_currency | TEXT | Валюта награды |
+## Тесты
 
-#### player_quests
-| Поле | Тип | Описание |
-|------|-----|----------|
-| id | UUID | ID записи |
-| wallet_address | TEXT | Адрес кошелька |
-| quest_id | UUID | ID квеста |
-| status | TEXT | Статус (waiting/active/completed) |
-| progress | INTEGER | Прогресс (0-100) |
-| started_at | TIMESTAMPTZ | Начало |
-| completed_at | TIMESTAMPTZ | Завершение |
-
-#### battle_queue
-| Поле | Тип | Описание |
-|------|-----|----------|
-| id | UUID | ID записи |
-| wallet_address | TEXT | Адрес кошелька |
-| dna | JSONB | Гены игрока |
-| power | INTEGER | Сила клетки |
-| status | TEXT | Статус (waiting/active) |
-| created_at | TIMESTAMPTZ | Добавлен в очередь |
-
-#### battles
-| Поле | Тип | Описание |
-|------|-----|----------|
-| battle_id | TEXT | ID битвы |
-| player1_address | TEXT | Адрес игрока 1 |
-| player2_address | TEXT | Адрес игрока 2 |
-| player1_dna | JSONB | Гены игрока 1 |
-| player2_dna | JSONB | Гены игрока 2 |
-| status | TEXT | Статус (waiting/active/completed) |
-| winner | TEXT | Победитель |
-| loser | TEXT | Проигравший |
-| started_at | TIMESTAMPTZ | Начало |
-| completed_at | TIMESTAMPTZ | Завершение |
-
-## 🚀 Деплой на Vercel
-
-1. Установите Vercel CLI:
-```bash
-npm i -g vercel
-```
-
-2. Сделайте деплой:
-```bash
-vercel --prod
-```
-
-3. Настройте переменные окружения в Vercel dashboard:
-- `SUPABASE_URL`
-- `SUPABASE_ANON_KEY`
-
-## 📝 Примечания
-
-- Для работы с TON blockchain используйте `@tonconnect/sdk` на фронтенде
-- Сервер не хранит приватные ключи — только публичные адреса кошельков
-- Все транзакции с токенами происходят напрямую через TonConnect
-
-## 📄 Лицензия
-
-MIT
+`npm test` — node:test. Юнит-тесты игровой логики (уровни, очки, квесты,
+битвы, ДНК, адреса) + HTTP-интеграционные против реального сервера
+с memory-драйвером (валидация, экономика, матчинг, rate-limit заголовки).

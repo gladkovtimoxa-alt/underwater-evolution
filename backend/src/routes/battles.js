@@ -1,272 +1,118 @@
-import express from 'express';
-import { createClient } from '../supabase/client.js';
+import { Router } from 'express';
+import { validateBody, validateParams, addressSchema, addressBodySchema } from '../middleware/validate.js';
 
-const router = express.Router();
+/**
+ * battles.js — PvP-арена (server-authoritative).
+ *
+ * Победителя определяет сервер: сила ДНК обоих игроков (game/battleRules.js).
+ * Клиентские /start и /complete с выбором победителя удалены (чит-вектор).
+ *
+ * Матчинг: FIFO-очередь. При enqueue игрок сразу пытается встретиться
+ * с первым ожидающим оппонентом; если пара нашлась — битва разрешается
+ * мгновенно, обе стороны получают очки (победитель 100, проигравший 25).
+ *
+ * Примечание: в memory-драйвере матчинг сериализуется мьютексом ниже.
+ * Для supabase-драйвера при высокой конкуренции возможна гонка — для
+ * прода нужен SELECT ... FOR UPDATE или advisory lock (TODO в RELEASE_PLAN).
+ */
+export function createBattleRoutes({ store, economy }) {
+  const router = Router();
 
-// Создать PvP очередь для игрока
-router.post('/enqueue', async (req, res) => {
-  try {
-    const { walletAddress, dna, power } = req.body;
+  // Простой мьютекс: одна операция матчинга за раз (в рамках процесса)
+  let chain = Promise.resolve();
+  function withLock(fn) {
+    const result = chain.then(fn, fn);
+    chain = result.catch(() => {});
+    return result;
+  }
 
-    if (!walletAddress || !dna) {
-      return res.status(400).json({ error: 'Missing required fields' });
-    }
+  /**
+   * Встать в очередь PvP. Если есть оппонент — битва разрешается сразу.
+   */
+  router.post('/enqueue', validateBody(addressBodySchema), async (req, res, next) => {
+    try {
+      const { address } = req.validated;
+      await store.ensureUser(address);
+      const dna = await economy.ensureDna(address);
+      const power = dna.power;
 
-    const supabase = createClient();
+      await withLock(async () => {
+        await store.enqueue(address, power);
 
-    // Проверяем наличие в очереди
-    const { data: existing, error: checkError } = await supabase
-      .from('battle_queue')
-      .select('*')
-      .eq('wallet_address', walletAddress)
-      .eq('status', 'waiting')
-      .maybeSingle();
+        const waiting = await store.listWaitingQueue();
+        // Первый ожидающий оппонент (не я) — FIFO по created_at
+        const opponent = waiting.find((e) => e.wallet_address !== address);
 
-    if (checkError) {
-      console.error('Check error:', checkError);
-      return res.status(500).json({ error: 'Database error' });
-    }
+        if (opponent) {
+          const battle = await economy.resolveBattle(address, opponent.wallet_address);
+          await Promise.all([
+            store.dequeue(address),
+            store.dequeue(opponent.wallet_address),
+          ]);
+          const iAmWinner = battle.winner === address;
+          return res.json({
+            success: true,
+            matched: true,
+            battle,
+            iAmWinner,
+            yourPower: power,
+            opponentPower: iAmWinner ? battle.player2_power : battle.player1_power,
+          });
+        }
 
-    if (existing) {
-      // Уже в очереди
-      return res.json({
-        success: true,
-        message: 'Already in queue',
-        queueEntry: existing
+        const position = waiting.length; // я уже в очереди
+        return res.json({
+          success: true,
+          matched: false,
+          queuePosition: position,
+          yourPower: power,
+        });
       });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    // Добавляем в очередь
-    const { data, error } = await supabase
-      .from('battle_queue')
-      .insert({
-        wallet_address: walletAddress,
-        dna: JSON.stringify(dna),
-        power,
-        status: 'waiting',
-        created_at: new Date().toISOString()
-      })
-      .select()
-      .maybeSingle();
-
-    if (error) {
-      console.error('Insert error:', error);
-      return res.status(500).json({ error: 'Failed to join queue' });
+  // Покинуть очередь
+  router.post('/leave', validateBody(addressBodySchema), async (req, res, next) => {
+    try {
+      const { address } = req.validated;
+      await withLock(() => store.dequeue(address));
+      res.json({ success: true });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    res.json({
-      success: true,
-      queueEntry: data
-    });
-  } catch (err) {
-    console.error('Error:', err);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-// Покинуть очередь
-router.post('/leave', async (req, res) => {
-  try {
-    const { walletAddress } = req.body;
-
-    if (!walletAddress) {
-      return res.status(400).json({ error: 'Missing required fields' });
+  // Текущая очередь (для UI)
+  router.get('/queue', async (req, res, next) => {
+    try {
+      const waiting = await store.listWaitingQueue();
+      res.json({
+        count: waiting.length,
+        queue: waiting.map((e) => ({
+          wallet_address: e.wallet_address,
+          power: e.power,
+          created_at: e.created_at,
+        })),
+      });
+    } catch (err) {
+      next(err);
     }
+  });
 
-    const supabase = createClient();
-
-    const { error } = await supabase
-      .from('battle_queue')
-      .delete()
-      .eq('wallet_address', walletAddress)
-      .eq('status', 'waiting');
-
-    if (error) {
-      console.error('Delete error:', error);
-      return res.status(500).json({ error: 'Failed to leave queue' });
+  // История битв игрока
+  router.get('/history/:address', validateParams({ address: addressSchema }), async (req, res, next) => {
+    try {
+      const { address } = req.validatedParams;
+      const battles = await store.listBattlesByAddress(address, 20);
+      res.json(battles);
+    } catch (err) {
+      next(err);
     }
+  });
 
-    res.json({ success: true, message: 'Removed from queue' });
-  } catch (err) {
-    console.error('Error:', err);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
+  return router;
+}
 
-// Получить текущую очередь
-router.get('/queue', async (req, res) => {
-  try {
-    const supabase = createClient();
-
-    const { data, error } = await supabase
-      .from('battle_queue')
-      .select('*')
-      .eq('status', 'waiting')
-      .order('created_at', { ascending: true });
-
-    if (error) {
-      console.error('Select error:', error);
-      return res.status(500).json({ error: 'Database error' });
-    }
-
-    res.json({
-      count: data?.length || 0,
-      queue: data || []
-    });
-  } catch (err) {
-    console.error('Error:', err);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-// Создать битву между двумя игроками
-router.post('/start', async (req, res) => {
-  try {
-    const { player1Address, player2Address } = req.body;
-
-    if (!player1Address || !player2Address) {
-      return res.status(400).json({ error: 'Missing required fields' });
-    }
-
-    const supabase = createClient();
-
-    // Получаем данные игроков из очереди
-    const { data: queueData, error: queueError } = await supabase
-      .from('battle_queue')
-      .select('*')
-      .in('wallet_address', [player1Address, player2Address])
-      .eq('status', 'waiting');
-
-    if (queueError || !queueData || queueData.length < 2) {
-      return res.status(404).json({ error: 'Players not found in queue' });
-    }
-
-    // Получаем ДНК игроков
-    const { data: dnaData, error: dnaError } = await supabase
-      .from('player_dna')
-      .select('*')
-      .in('wallet_address', [player1Address, player2Address]);
-
-    if (dnaError || !dnaData || dnaData.length < 2) {
-      return res.status(404).json({ error: 'Player DNA not found' });
-    }
-
-    // Генерируем battleId
-    const { v4: uuidv4 } = await import('uuid');
-    const battleId = `battle_${uuidv4().slice(0, 8)}`;
-
-    // Создаём запись о битве
-    const { data: battle, error: battleError } = await supabase
-      .from('battles')
-      .insert({
-        battle_id: battleId,
-        player1_address: player1Address,
-        player2_address: player2Address,
-        player1_dna: JSON.parse(dnaData.find(d => d.wallet_address === player1Address).genes),
-        player2_dna: JSON.parse(dnaData.find(d => d.wallet_address === player2Address).genes),
-        status: 'active',
-        winner: null,
-        started_at: new Date().toISOString()
-      })
-      .select()
-      .maybeSingle();
-
-    if (battleError) {
-      console.error('Battle insert error:', battleError);
-      return res.status(500).json({ error: 'Failed to create battle' });
-    }
-
-    // Удаляем игроков из очереди
-    await supabase
-      .from('battle_queue')
-      .delete()
-      .in('wallet_address', [player1Address, player2Address]);
-
-    res.json({
-      success: true,
-      battleId: battle.battle_id,
-      player1: {
-        address: player1Address,
-        dna: JSON.parse(dnaData.find(d => d.wallet_address === player1Address).genes),
-        power: dnaData.find(d => d.wallet_address === player1Address).power
-      },
-      player2: {
-        address: player2Address,
-        dna: JSON.parse(dnaData.find(d => d.wallet_address === player2Address).genes),
-        power: dnaData.find(d => d.wallet_address === player2Address).power
-      }
-    });
-  } catch (err) {
-    console.error('Error:', err);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-// Завершить битву и определить победителя
-router.post('/complete', async (req, res) => {
-  try {
-    const { battleId, winnerAddress } = req.body;
-
-    if (!battleId || !winnerAddress) {
-      return res.status(400).json({ error: 'Missing required fields' });
-    }
-
-    const supabase = createClient();
-
-    // Получаем битву
-    const { data: battle, error: battleError } = await supabase
-      .from('battles')
-      .select('*')
-      .eq('battle_id', battleId)
-      .maybeSingle();
-
-    if (battleError || !battle) {
-      return res.status(404).json({ error: 'Battle not found' });
-    }
-
-    // Определяем проигравшего
-    const loserAddress = battle.player1_address === winnerAddress
-      ? battle.player2_address
-      : battle.player1_address;
-
-    // Завершаем битву
-    const { data: updated, error: updateError } = await supabase
-      .from('battles')
-      .update({
-        status: 'completed',
-        winner: winnerAddress,
-        loser: loserAddress,
-        completed_at: new Date().toISOString()
-      })
-      .eq('battle_id', battleId)
-      .select()
-      .maybeSingle();
-
-    if (updateError) {
-      console.error('Update error:', updateError);
-      return res.status(500).json({ error: 'Failed to complete battle' });
-    }
-
-    // Обновляем счёт игроков (для MVP начисляем фиксированные очки)
-    const winnerPoints = 100;
-    const loserPoints = 25;
-
-    res.json({
-      success: true,
-      battle: updated,
-      winner: {
-        address: winnerAddress,
-        points: winnerPoints
-      },
-      loser: {
-        address: loserAddress,
-        points: loserPoints
-      }
-    });
-  } catch (err) {
-    console.error('Error:', err);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
-
-export default router;
+export default createBattleRoutes;
