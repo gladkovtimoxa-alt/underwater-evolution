@@ -17,6 +17,16 @@ const server = app.listen(PORT, () => {
   console.log('');
 });
 
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`\n  ❌ Порт ${PORT} занят — игра, похоже, уже запущена.`);
+    console.error(`     Откройте http://localhost:${PORT} в браузере или закройте прежнее окно.`);
+    process.exit(1);
+  }
+  console.error('Ошибка сервера:', err.message);
+  process.exit(1);
+});
+
 function stop(signal) {
   console.log(`\n${signal} — сохранение и остановка...`);
   // Файловый драйвер: гарантированно сбрасываем буфер записи на диск
