@@ -102,13 +102,17 @@ export function createApp(env = process.env) {
 
   // TON-манифест: генерируется динамически, url всегда = фактический origin
   // (работает и на localhost, и на боевом домене, без правки файла).
+  // Icon — PNG: кошельки (Telegram Wallet и др.) надёжнее принимают PNG, чем SVG.
   app.get('/tonconnect-manifest.json', (req, res) => {
     const origin = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
     res.type('application/json').json({
       url: origin,
-      icon: `${origin}/favicon.svg`,
+      iconUrl: `${origin}/icon.png`,
+      icon: `${origin}/icon.png`,
       name: 'Underwater Evolution',
       description: 'Подводный эволюционный лабиринт: развивай клетку, выполняй квесты, сражайся на PvP-арене.',
+      termsOfUseUrl: `${origin}/terms-of-use.md`,
+      privacyPolicyUrl: `${origin}/privacy-policy.md`,
     });
   });
 

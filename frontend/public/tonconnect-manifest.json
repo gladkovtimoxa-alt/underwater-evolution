@@ -1,6 +1,7 @@
 {
-  "url": "https://underwater-evolution.example.com",
-  "icon": "https://underwater-evolution.example.com/favicon.svg",
+  "url": "http://localhost:8080",
+  "iconUrl": "http://localhost:8080/icon.png",
+  "icon": "http://localhost:8080/icon.png",
   "name": "Underwater Evolution",
   "description": "Подводный эволюционный лабиринт: развивай клетку, выполняй квесты, сражайся на PvP-арене."
 }

@@ -34,3 +34,6 @@ coverage/
 
 # Game save data (file driver)
 backend/data/
+
+# Tools (cloudflared etc.)
+tools/
