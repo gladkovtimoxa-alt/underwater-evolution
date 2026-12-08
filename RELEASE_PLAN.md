@@ -1,74 +1,64 @@
 # Underwater Evolution — Чек-лист готовности к релизу
 
-Аудит: 2026-12-04. Статус: **не готов к релизу** — есть критические блокеры (секция 1).
+Аудит: 2026-12-04. Статус от 2026-12-08: **код готов к релизу (Scope A)**.
+Осталось только действия владельца: Supabase-проект, домен, деплой, GitHub.
 
-## 1. Критические блокеры (релиз невозможен)
+## 1. Критические блокеры — статус
 
-| # | Проблема | Где | Доказательство |
-|---|----------|-----|----------------|
-| 1 | Supabase — заглушки: `your-project.supabase.co`, ключ 13 симв. | `backend/.env` | Проверено: URL и ключ — placeholder-значения. Все роуты бэкенда падают |
-| 2 | `@supabase/supabase-js` не в зависимостях (код импортирует, в `package.json` только CLI `supabase`) | `backend/package.json` | На чистой `npm install` бэкенд не запустится (сейчас резолвится лишь транзитивно через CLI) |
-| 3 | Импортируется несуществующий `frontend/src/utils/dna.js` (файл — `dna.ts`) | `backend/src/routes/dna.js:25,155` | `/api/dna/:address` и `/api/dna/mutate` → 500 |
-| 4 | API захардкожен на `http://localhost:8080` (6 мест) | `frontend/src/App.jsx` | На телефоне/в продакшене фронтенд не дойдёт до бэкенда. `VITE_API_BASE_URL` из `.env` не используется |
-| 5 | Полностью отсутствует авторизация: любой адрес может начислить себе любые очки (`POST /:address/points`), выдать баланс (`PUT /:address`), объявить себя победителем битвы (`/battles/complete`) | `backend/src/routes/*` | Экономика игры управляется клиентом — читерство в один запрос |
-| 6 | Манифест TonConnect указывает на несуществующий репозиторий + icon.png, terms-of-use.md, privacy-policy.md отсутствуют | `frontend/public/tonconnect-manifest.yml` | `git ls-remote github.com/ass/underwater-evolution-ton` → «Repository not found». Кошельки в проде не подключатся |
-| 7 | Нет он-чейн наград: README обещает «TON Награды — зарабатывайте крипто-награды», а бэкенд хранит только очки в БД. Нет контракта, нет переводов | весь проект | Либо реализовать выплату (контракт), либо убрать обещание из README/описания — иначе это обман игроков |
-| 8 | Нет системы контроля версий: папка не git-репозиторий | `Game/` | Нет истории, нет отката, нет деплоя |
+| # | Проблема | Статус |
+|---|----------|---------|
+| 1 | Supabase — заглушки в backend/.env | ✅ Код готов: fail-safe (placeholder -> memory-драйвер + warning), `supabase/schema.sql` (таблицы+RLS+seed), `.env.example`. ⏳ Действие владельца: создать проект, применить схему, вписать keys |
+| 2 | @supabase/supabase-js не в зависимостях | ✅ Добавлен прямой зависимостью backend |
+| 3 | Импортивался несуществующий frontend dna.js | ✅ Создан backend/src/utils/dna.js (JS-порт), импорт починен; frontend dna.ts удалён как мёртвый код |
+| 4 | API захардкожен на localhost:8080 | ✅ frontend/src/utils/api.js + VITE_API_BASE_URL; все fetch только через него |
+| 5 | Экономика управлялась клиентом (чит-векторы) | ✅ Экономика server-authoritative (services/economy.js): клиентские PUT/points/complete удалены; победитель битвы — серверный (сила ДНК); квест-награды начисляет сервер. ⏳ Подпись кошельком (tonProof) — roadmap |
+| 6 | TonConnect-манифест на несуществующий репозиторий | ✅ Локальный public/tonconnect-manifest.json; CDN @latest удалён (npm-пакет, версия закреплена). ⏳ Действие владельца: реальные url/icon + публичный репозиторий |
+| 7 | Нет он-чейн наград, а README обещал | ✅ Scope A: обещание «крипто-наград» убрано из README; в игре внутренние очки. Он-чейн выплаты = Scope B (roadmap) |
+| 8 | Нет системы контроля версий | ✅ git init, baseline-коммит + коммиты релиза |
 
-## 2. Крупные проблемы (должно быть до релиза)
+## 2. Крупные проблемы — статус
 
-- **Арена не работает**: в `App.jsx` `onEnqueue`/`onLeaveQueue` — пустые no-op, очередь не создаётся
-- **Квесты не дают награды**: при завершении меняется только статус, `reward_amount` не начисляется (`quests.js:156-174`)
-- **Нет базовой безопасности**: `cors()` без origin-allowlist, нет rate limit, helmet, валидации тела запроса (zod), лимитов размера тела
-- **TonConnect через CDN `@latest`** (`index.html:10`) — не закреплённая версия, риск сломаться в любой момент
-- **Несогласованная логика уровней**: комментарий «каждые 100 очков», код `level * 500` (`users.js:127-131`)
-- **Мусор в репозитории**: корневые `src/`, `index.html`, `package.json` — дубли/остатки; `dna.ts` и `.js` вперемешку
-- **Нет тестов**: `test: "echo Error: no test specified"`
-- **Битвы**: победителя выбирает клиент, матчинг не автоматический (ручной `/start` с произвольными адресами)
+- ✅ **Арена работает**: enqueue/leave/queue/history подключены в ArenaPage;
+  матчинг FIFO серверный; битва разрешается сразу при встрече пары
+- ✅ **Квесты дают награды**: при прогрессе 100% сервер начисляет reward_amount
+  в total_score/balance + level (economy.advanceQuests)
+- ✅ **Базовая безопасность**: helmet, CORS-allowlist (CORS_ORIGINS),
+  express-rate-limit (RATE_LIMIT_PER_MIN), лимит тела (BODY_LIMIT),
+  zod-валидация всех входов, проверка формата TON-адресов
+- ✅ **TonConnect закреплён**: npm @tonconnect/ui ^3.0.0 + lockfile; CDN удалён
+- ✅ **Логика уровней согласована**: единая формула game/levels.js
+  (level = floor(score/500)+1), рассогласование комментария и кода устранено
+- ✅ **Мусор удалён**: корневые src/, index.html, package.json, vite.config.js,
+  dist/, дубли tonConnect.jsx/.tsx, CellKit, App.css, ps1-скрипты, test-server.js
+- ✅ **Тесты**: backend 16 тестов (node:test): юнит игровой логики +
+  HTTP-интеграция (валидация 400, экономика, матчинг битв, rate-limit)
+- ✅ **Битвы**: победитель серверный; клиент не выбирает winner
 
-## 3. Что уже работает (сильная сторона)
+## 3. Сильная сторона (сохранено)
 
-- Фронтенд: React-приложение с 4 экранами (игра на canvas, квесты, арена, инвентарь), CellKit
-- Бэкенд: структура Express + роуты users/dna/quests/battles
-- Интеграция TonConnect UI (connect/disconnect кошелька)
-- DNA-система: generate / mutate / validate / power
-- Есть собранный `dist/` (от 22.07)
+- Фронтенд: React 19 + Vite, 4 экрана, canvas-игра теперь с реальным циклом
+  (еда респавнится, хищники преследуют, жизни/GameOver, стабильный world gen)
+- Бэкенд: фабрика приложения (тестируемость), store-абстракция (memory/supabase)
+- DNA: generate/mutate/validate/crossover/power — зеркало frontend/backend
+- production build проходит; oxlint чисто; tsc typecheck чисто
 
-## 4. План шагов
+## 4. Осталось (только действия владельца)
 
-### Этап 0 — решение (10 минут)
-Выбрать scope релиза:
-- **(A)** Web/Telegram-игра с TON-кошельком и внутренними очками (без он-чейн выплат) → ~2–4 дня
-- **(B)** Игa с реальными TON-наградами → нужен смарт-контракт выплат → ~2–4 недели
+1. **Supabase**: создать проект -> SQL Editor -> `backend/supabase/schema.sql`
+   -> Settings/API -> service_role key -> `backend/.env`
+2. **GitHub**: `gh repo create` (публичный) -> push (нужен для манифеста/доверия)
+3. **Деплой бэкенда**: Render/Railway/VPS, `npm start`, PORT из окружения,
+   CORS_ORIGINS=https://фронтенд-домен
+4. **Деплой фронтенда**: Vercel/Netlify, `VITE_API_BASE_URL=https://api-домен`,
+   build, деплой dist/
+5. **Манифест**: url/icon -> реальные HTTPS-адреса; проверить кошельком
+   TON Keeper + Telegram WebApp
+6. **Смоук-тест прода**: кошелёк -> ДНК -> мутация -> квест -> арена ->
+   сохранение после рестарта (supabase-драйвер)
 
-### Этап 1 — снять блокеры (scope A)
-1. Создать Supabase-проект, вписать реальные `SUPABASE_URL`/`ANON_KEY` в `backend/.env`; создать таблицы: `users`, `player_dna`, `quests`, `player_quests`, `battles`, `battle_queue`; включить RLS
-2. `npm i @supabase/supabase-js` в backend (прямая зависимость)
-3. Починить импорт DNA: скопировать утилиту в `backend/src/utils/dna.js` (не импортировать из frontend)
-4. Заменить `localhost:8080` на `VITE_API_BASE_URL` во всём `App.jsx`
-5. Запинить версию TonConnect SDK, локальный бандл вместо `@latest`
-6. Манифест: публичный HTTPS-URL, иконка, terms/privacy-страницы, публичный репозиторий
+## 5. Roadmap после релиза
 
-### Этап 2 — безопасность
-7. Серверная авторизация: подпись сообщения кошельком (TonConnect) или серверная валидация действий; удалить возможность клиентом задавать balance/points/winner
-8. Исход битвы и начисление очков — только на сервере
-9. `express-rate-limit`, CORS allowlist, `helmet`, zod-валидация, `body-parser` лимиты
-10. `.env` — только в `.gitignore`, никуда не коммитить
-
-### Этап 3 — продукт
-11. Арена: реальный enqueue + матчинг + серверный `complete`
-12. Квесты: начисление `reward_amount` на сервере при завершении
-13. Финальная позиция по TON-наградам (контракт или убрать из обещаний)
-
-### Этап 4 — деплой и релиз
-14. `git init` → push на GitHub (публичный — нужен для манифеста)
-15. Фронтенд на Vercel/Netlify/Cloudflare Pages (HTTPS-домен)
-16. Бэкенд на Render/Railway/VPS + Supabase
-17. Обновить manifestUrl на продакшен-домен; тест кошельком TON Keeper + Telegram
-18. (опционально) Telegram Mini App: бот + WebApp URL
-19. Смоук-тест: кошелёк → ДНК → мутация → квест → арена → сохранение
-20. Поставить дату релиза и анонсировать
-
-### Оценка сроков
-- Scope A: 2–4 рабочих дня (этапы 1–4)
-- Scope B: + 1–3 недели на контракт, аудит, тесты на testnet
+- tonProof/signData: криптографическая привязка адреса к действия игрока
+- Realtime-матчинг (WebSocket/SSE) + advisory lock для supabase-очереди
+- Scope B: смарт-контракт TON-наград (2-4 недели: контракт, аудит, testnet)
+- Античит: серверная верификация частоты событий на адрес (сейчас только per-IP rate limit)
