@@ -1,0 +1,41 @@
+/* Bottom navigation for mobile */
+.bottom-nav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-around;
+  background: linear-gradient(to top, #1a1a2e 0%, rgba(26, 26, 46, 0.9) 100%);
+  padding: 12px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(10px);
+  z-index: 100;
+}
+
+.bottom-nav button {
+  flex: 1;
+  background: none;
+  border: none;
+  color: #888;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.bottom-nav button:hover {
+  color: #fff;
+}
+
+.bottom-nav button.active {
+  color: #0098EA;
+  font-weight: bold;
+}
+
+.bottom-nav button span {
+  font-size: 1.2em;
+}
